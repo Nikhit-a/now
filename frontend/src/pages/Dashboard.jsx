@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
+import { useTheme } from "../context/ThemeContext";
 import {
     BrainCircuit,
     FileText,
@@ -8,7 +9,6 @@ import {
     Route,
     Scale,
     ChartLine,
-    Search,
     ArrowUpRight,
     ArrowRight,
     GraduationCap,
@@ -23,7 +23,8 @@ import {
     ClipboardCheck,
     MessageSquare,
     Award,
-    CalendarClock
+    CalendarClock,
+    Sun, Moon
 } from "lucide-react";
 
 import API from "../services/api";
@@ -31,13 +32,14 @@ import NotificationPanel from "../components/NotificationPanel";
 
 function Dashboard() {
     const navigate = useNavigate();
-
+    const { theme, toggleTheme } = useTheme();
     const [user, setUser] = useState(null);
     const [profile, setProfile] = useState(null);
     const [latestResume, setLatestResume] = useState(null);
     const [completedResumeCount, setCompletedResumeCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    
 
     useEffect(() => {
         let isMounted = true;
@@ -268,28 +270,45 @@ function Dashboard() {
                     </div>
 
                     <div className="topbar-right">
-                        <div className="topbar-search">
-                            <Search size={18} />
-                            <input
-                                type="text"
-                                placeholder="Search your dashboard..."
-                                aria-label="Search dashboard"
-                                disabled
-                            />
-                        </div>
+                        
+                        <button
+    type="button"
+    className="theme-toggle"
+    onClick={toggleTheme}
+    aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+    title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+>
+    {theme === "dark" ? <Sun size={20} /> : <Moon size={20} />}
+</button>
 
                         <NotificationPanel />
 
-                        <div className="topbar-user">
-                            <div className="user-avatar">
-                                <UserRound size={23} />
-                            </div>
+                        
+<Link to="/profile" className="topbar-user">
+    <div className="user-avatar">
+        {profile?.personalInfo?.profilePicture ? (
+            <img
+                src={profile.personalInfo.profilePicture}
+                alt="Profile"
+                className="w-full h-full rounded-full object-cover"
+            />
+        ) : (
+            <span>
+                {(profile?.personalInfo?.fullName || user?.name || "U")
+                    .trim()
+                    .charAt(0)
+                    .toUpperCase()}
+            </span>
+        )}
+    </div>
 
-                            <div className="user-details">
-                                <strong>{user.name}</strong>
-                                <span>{user.role || "Student"}</span>
-                            </div>
-                        </div>
+    <div className="user-details">
+        <strong>
+            {profile?.personalInfo?.fullName?.trim() || user?.name?.trim() || "User"}
+        </strong>
+    </div>
+</Link>
+
                     </div>
                 </header>
 
