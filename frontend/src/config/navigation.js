@@ -65,12 +65,8 @@ export const navigationItems = [
         label: "Mock Interview",
         path: "/mock-interview",
         icon: SquareUser,
-        description: "Practise interviews with AI-generated questions and feedback.",
-        features: [
-            "Role-based question sets",
-            "Answer scoring",
-            "Improvement tips"
-        ]
+        description: "Practise interviews with AI-generated questions, voice responses, and preparation guides.",
+        features: ["Role-based question sets", "Question bank & STAR guide", "Speech & text answer scoring"]
     },
     {
         label: "Interview Preparation",

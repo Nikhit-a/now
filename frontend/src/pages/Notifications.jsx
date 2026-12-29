@@ -1,520 +1,608 @@
-
-import { useCallback, useEffect, useMemo, useState } from "react";
-import toast from "react-hot-toast";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Bell,
-  Check,
-  CheckCheck,
+  CheckCircle2,
   Trash2,
-  Briefcase,
-  BookOpen,
-  CalendarDays,
-  Trophy,
-  AlertCircle,
-  Info,
+  ArrowRight,
+  Sparkles,
+  PlusCircle,
+  RotateCcw,
+  Filter,
+  Search,
   RefreshCw,
-  BellRing,
-  Inbox,
-  Loader2,
-  ExternalLink,
+  Building2,
+  MapPin,
+  Clock,
+  CalendarCheck2,
+  CalendarX2,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import API from "../services/api";
+import {
+  loadNotifications,
+  saveNotifications,
+  SEED_NOTIFICATIONS,
+  timeAgo,
+  typeIcon,
+  dispatchNotificationUpdate,
+  syncLiveNotifications,
+  recordDismissedId,
+  clearDismissedIds,
+  getNotificationTone,
+} from "../utils/notifications";
+import "./Notifications.css";
 
-const FILTERS = ["All", "Unread", "Read"];
-
-const getNotificationIcon = (type) => {
-  const normalized = String(type || "").toLowerCase();
-
-  if (normalized.includes("job")) return Briefcase;
-  if (normalized.includes("interview")) return BookOpen;
-  if (normalized.includes("event") || normalized.includes("drive"))
-    return CalendarDays;
-  if (normalized.includes("achievement") || normalized.includes("success"))
-    return Trophy;
-  if (normalized.includes("warning") || normalized.includes("error"))
-    return AlertCircle;
-  if (normalized.includes("reminder")) return BellRing;
-  return Info;
-};
-
-const getNotificationColor = (type) => {
-  const normalized = String(type || "").toLowerCase();
-
-  if (normalized.includes("job"))
-    return "bg-blue-50 text-blue-600";
-  if (normalized.includes("interview"))
-    return "bg-purple-50 text-purple-600";
-  if (normalized.includes("event") || normalized.includes("drive"))
-    return "bg-orange-50 text-orange-600";
-  if (normalized.includes("achievement") || normalized.includes("success"))
-    return "bg-green-50 text-green-600";
-  if (normalized.includes("warning") || normalized.includes("error"))
-    return "bg-red-50 text-red-600";
-
-  return "bg-gray-100 text-gray-600";
-};
-
-const getNotificationId = (notification) =>
-  notification._id || notification.id;
-
-function Notifications() {
+export default function Notifications() {
   const navigate = useNavigate();
+  const [notifications, setNotifications] = useState(loadNotifications);
+  const [filter, setFilter] = useState("all"); // 'all' | 'unread' | 'read'
+  const [typeFilter, setTypeFilter] = useState("all"); // 'all' | 'upcoming' | 'expired' | 'info' | 'success' | 'warning'
+  const [searchQuery, setSearchQuery] = useState("");
+  const [syncing, setSyncing] = useState(false);
 
-  const [notifications, setNotifications] = useState([]);
-  const [activeFilter, setActiveFilter] = useState("All");
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState("");
-  const [search, setSearch] = useState("");
+  const hasToken =
+    typeof window !== "undefined" && Boolean(localStorage.getItem("token"));
 
-  const fetchNotifications = useCallback(async () => {
-    try {
-      setLoading(true);
+  // Sync live drives/certificates when logged in
+  useEffect(() => {
+    if (!hasToken) return;
+    let active = true;
+    setSyncing(true);
+    syncLiveNotifications().finally(() => {
+      if (active) setSyncing(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [hasToken]);
 
-      const response = await API.get("/notifications");
+  // Persist notifications on state change
+  useEffect(() => {
+    saveNotifications(notifications);
+  }, [notifications]);
 
-      const data =
-        response.data?.notifications ||
-        response.data?.data ||
-        response.data ||
-        [];
-
-      setNotifications(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error("Notification loading error:", error);
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to load notifications."
-      );
-    } finally {
-      setLoading(false);
-    }
+  // Sync when notifications are updated elsewhere (e.g., from topbar dropdown)
+  useEffect(() => {
+    const handleSync = () => {
+      const latest = loadNotifications();
+      setNotifications((prev) => {
+        if (JSON.stringify(prev) === JSON.stringify(latest)) return prev;
+        return latest;
+      });
+    };
+    window.addEventListener("ci:notifications-updated", handleSync);
+    window.addEventListener("storage", handleSync);
+    return () => {
+      window.removeEventListener("ci:notifications-updated", handleSync);
+      window.removeEventListener("storage", handleSync);
+    };
   }, []);
 
-  useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
-
-  const unreadCount = useMemo(
-    () => notifications.filter((item) => !item.isRead).length,
-    [notifications]
-  );
-
+  const unreadCount = notifications.filter((n) => !n.read).length;
   const readCount = notifications.length - unreadCount;
 
-  const filteredNotifications = useMemo(() => {
-    return notifications.filter((notification) => {
-      const matchesFilter =
-        activeFilter === "All" ||
-        (activeFilter === "Unread" && !notification.isRead) ||
-        (activeFilter === "Read" && notification.isRead);
-
-      const text = search.toLowerCase();
-
-      const matchesSearch =
-        !text ||
-        notification.title?.toLowerCase().includes(text) ||
-        notification.message?.toLowerCase().includes(text);
-
-      return matchesFilter && matchesSearch;
+  const toneCounts = useMemo(() => {
+    const counts = { upcoming: 0, expired: 0, info: 0, success: 0, warning: 0 };
+    notifications.forEach((n) => {
+      const tone = getNotificationTone(n);
+      if (counts[tone] !== undefined) counts[tone] += 1;
     });
-  }, [notifications, activeFilter, search]);
+    return counts;
+  }, [notifications]);
 
-  const markAsRead = async (notification) => {
-    const id = getNotificationId(notification);
+  const updateList = (nextList) => {
+    saveNotifications(nextList);
+    setNotifications(nextList);
+    dispatchNotificationUpdate();
+  };
 
-    if (!id || notification.isRead) return;
+  const handleRefreshSync = async () => {
+    setSyncing(true);
+    await syncLiveNotifications();
+    setSyncing(false);
+  };
 
-    try {
-      setActionLoading(String(id));
+  const markAllRead = () => {
+    updateList(notifications.map((n) => ({ ...n, read: true })));
+  };
 
-      await API.patch(`/notifications/${id}/read`);
+  const toggleRead = (id) => {
+    updateList(
+      notifications.map((n) => (n.id === id ? { ...n, read: !n.read } : n))
+    );
+  };
 
-      setNotifications((previous) =>
-        previous.map((item) =>
-          getNotificationId(item) === id
-            ? { ...item, isRead: true }
-            : item
+  const removeOne = (id) => {
+    recordDismissedId(id);
+    updateList(notifications.filter((n) => n.id !== id));
+  };
+
+  const clearAll = () => {
+    notifications.forEach((n) => recordDismissedId(n.id));
+    updateList([]);
+  };
+
+  const resetToSeed = () => {
+    clearDismissedIds();
+    updateList(SEED_NOTIFICATIONS);
+  };
+
+  const addTestNotification = () => {
+    const samples = [
+      {
+        type: "upcoming",
+        category: "drive",
+        driveStatus: "upcoming",
+        statusLabel: "Upcoming Drive",
+        title: "Upcoming Drive: Orbitix Cloud — DevOps Engineer",
+        message:
+          "Remote (India) · ₹6–9 LPA. Registration open — apply before cutoff.",
+        link: "/placement-drives",
+        actionText: "View Drive",
+        meta: {
+          company: "Orbitix Cloud",
+          location: "Remote (India)",
+          ctc: "₹6–9 LPA",
+          dateLabel: "Drive in 10d",
+          deadlineLabel: "6d left to register",
+        },
+      },
+      {
+        type: "expired",
+        category: "drive",
+        driveStatus: "expired",
+        statusLabel: "Expired",
+        title: "Expired Drive: Vertex Dynamics — QA Engineer",
+        message:
+          "Registration deadline expired 2 days ago for Bengaluru drive (₹4–6 LPA).",
+        link: "/placement-drives",
+        actionText: "View History",
+        meta: {
+          company: "Vertex Dynamics",
+          location: "Bengaluru",
+          ctc: "₹4–6 LPA",
+          dateLabel: "Expired 2d ago",
+          deadlineLabel: "Registration closed",
+        },
+      },
+      {
+        type: "info",
+        category: "interview",
+        statusLabel: "Interview",
+        title: "Interview Practice Ready",
+        message:
+          "Your AI mock interview feedback is prepared. Check your score now.",
+        link: "/mock-interview",
+        actionText: "Practice Interview",
+      },
+      {
+        type: "warning",
+        category: "skills",
+        statusLabel: "Skill Alert",
+        title: "Skill Gap Identified",
+        message:
+          "Your profile has 2 missing skills for Cloud Architect target role.",
+        link: "/skill-analysis",
+        actionText: "Analyze Skills",
+      },
+    ];
+
+    const pick = samples[Math.floor(Math.random() * samples.length)];
+    const newNotif = {
+      id: "n_" + Date.now(),
+      ...pick,
+      time: new Date().toISOString(),
+      read: false,
+    };
+
+    updateList([newNotif, ...notifications]);
+  };
+
+  const handleActionClick = (n) => {
+    if (!n.read) {
+      updateList(
+        notifications.map((item) =>
+          item.id === n.id ? { ...item, read: true } : item
         )
       );
-
-      toast.success("Notification marked as read.");
-    } catch (error) {
-      console.error("Mark read error:", error);
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to update notification."
-      );
-    } finally {
-      setActionLoading("");
+    }
+    if (n.link) {
+      navigate(n.link);
     }
   };
 
-  const markAllAsRead = async () => {
-    if (unreadCount === 0) {
-      toast.success("All notifications are already read.");
-      return;
-    }
+  // Filter list
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return notifications.filter((n) => {
+      if (filter === "unread" && n.read) return false;
+      if (filter === "read" && !n.read) return false;
 
-    try {
-      setActionLoading("all");
+      const tone = getNotificationTone(n);
+      if (typeFilter !== "all" && tone !== typeFilter) return false;
 
-      await API.patch("/notifications/read-all");
+      if (q) {
+        const hay = [
+          n.title,
+          n.message,
+          n.statusLabel,
+          n.meta?.company,
+          n.meta?.location,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
 
-      setNotifications((previous) =>
-        previous.map((item) => ({ ...item, isRead: true }))
-      );
-
-      toast.success("All notifications marked as read.");
-    } catch (error) {
-      console.error("Mark all read error:", error);
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to mark all notifications as read."
-      );
-    } finally {
-      setActionLoading("");
-    }
-  };
-
-  const deleteNotification = async (id) => {
-    if (!id) return;
-
-    try {
-      setActionLoading(String(id));
-
-      await API.delete(`/notifications/${id}`);
-
-      setNotifications((previous) =>
-        previous.filter((item) => getNotificationId(item) !== id)
-      );
-
-      toast.success("Notification deleted.");
-    } catch (error) {
-      console.error("Delete notification error:", error);
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to delete notification."
-      );
-    } finally {
-      setActionLoading("");
-    }
-  };
-
-  const clearAllNotifications = async () => {
-    if (!notifications.length) return;
-
-    const confirmed = window.confirm(
-      "Are you sure you want to delete all notifications?"
-    );
-
-    if (!confirmed) return;
-
-    try {
-      setActionLoading("clear");
-
-      await API.delete("/notifications");
-
-      setNotifications([]);
-      toast.success("All notifications cleared.");
-    } catch (error) {
-      console.error("Clear notifications error:", error);
-      toast.error(
-        error.response?.data?.message ||
-          "Unable to clear notifications."
-      );
-    } finally {
-      setActionLoading("");
-    }
-  };
-
-  const handleNotificationClick = async (notification) => {
-    if (!notification.isRead) {
-      await markAsRead(notification);
-    }
-
-    const link = notification.link || notification.actionUrl;
-
-    if (link && typeof link === "string" && link.startsWith("/")) {
-      navigate(link);
-    }
-  };
-
-  const formatDate = (date) => {
-    if (!date) return "Recently";
-
-    const parsedDate = new Date(date);
-
-    if (Number.isNaN(parsedDate.getTime())) return "Recently";
-
-    return parsedDate.toLocaleString("en-IN", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
+      return true;
     });
-  };
+  }, [notifications, filter, typeFilter, searchQuery]);
 
   return (
-    <div className="space-y-6 p-4 md:p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-blue-600">
-            <Bell size={21} />
-            <span className="text-sm font-semibold">
-              STAY UPDATED
-            </span>
+    <div className="notif-page-container">
+      {/* Page Header */}
+      <div className="notif-page-header">
+        <div className="notif-page-title-row">
+          <div className="notif-page-title-badge">
+            <Bell size={24} />
           </div>
-
-          <h1 className="text-2xl font-bold text-gray-900 md:text-3xl">
-            Notifications
-          </h1>
-
-          <p className="mt-2 text-sm text-gray-500">
-            Stay updated with your career progress, interviews and opportunities.
-          </p>
-        </div>
-
-        <button
-          onClick={fetchNotifications}
-          disabled={loading}
-          className="flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-        >
-          <RefreshCw
-            size={16}
-            className={loading ? "animate-spin" : ""}
-          />
-          Refresh
-        </button>
-      </div>
-
-      {/* Statistics */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard
-          icon={<Bell size={21} />}
-          label="Total Notifications"
-          value={notifications.length}
-          color="blue"
-        />
-
-        <StatCard
-          icon={<BellRing size={21} />}
-          label="Unread"
-          value={unreadCount}
-          color="orange"
-        />
-
-        <StatCard
-          icon={<CheckCheck size={21} />}
-          label="Read"
-          value={readCount}
-          color="green"
-        />
-      </div>
-
-      {/* Notification Center */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-4 border-b border-gray-100 p-5 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 className="text-lg font-bold text-gray-900">
-              Your Activity
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Manage your latest notifications.
+            <h1>Notifications</h1>
+            <p>
+              Manage your career updates, assessment alerts, and placement reminders in one place.
             </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={markAllAsRead}
-              disabled={unreadCount === 0 || actionLoading !== ""}
-              className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-            >
-              <CheckCheck size={16} />
-              Mark all read
-            </button>
-
-            <button
-              onClick={clearAllNotifications}
-              disabled={!notifications.length || actionLoading !== ""}
-              className="flex items-center gap-2 rounded-lg border border-red-100 px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 size={16} />
-              Clear all
-            </button>
           </div>
         </div>
 
-        {/* Filters and Search */}
-        <div className="flex flex-col gap-4 border-b border-gray-100 p-4 md:flex-row md:items-center md:justify-between">
-          <div className="flex flex-wrap gap-2">
-            {FILTERS.map((filter) => {
-              const count =
-                filter === "All"
-                  ? notifications.length
-                  : filter === "Unread"
-                  ? unreadCount
-                  : readCount;
+        <div className="notif-page-stats">
+          <button
+            type="button"
+            className={`notif-stat-pill upcoming-pill ${typeFilter === "upcoming" ? "active" : ""}`}
+            onClick={() =>
+              setTypeFilter((prev) => (prev === "upcoming" ? "all" : "upcoming"))
+            }
+            title="Filter upcoming drives"
+          >
+            <span>
+              <CalendarCheck2 size={12} /> Upcoming
+            </span>
+            <strong>{toneCounts.upcoming}</strong>
+          </button>
 
-              return (
-                <button
-                  key={filter}
-                  onClick={() => setActiveFilter(filter)}
-                  className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-                    activeFilter === filter
-                      ? "bg-blue-600 text-white"
-                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                  }`}
-                >
-                  {filter} ({count})
-                </button>
-              );
-            })}
+          <button
+            type="button"
+            className={`notif-stat-pill expired-pill ${typeFilter === "expired" ? "active" : ""}`}
+            onClick={() =>
+              setTypeFilter((prev) => (prev === "expired" ? "all" : "expired"))
+            }
+            title="Filter expired drives & alerts"
+          >
+            <span>
+              <CalendarX2 size={12} /> Expired
+            </span>
+            <strong>{toneCounts.expired}</strong>
+          </button>
+
+          <div className="notif-stat-pill unread-pill">
+            <span>Unread</span>
+            <strong>{unreadCount}</strong>
           </div>
 
+          <div className="notif-stat-pill total-pill">
+            <span>Total</span>
+            <strong>{notifications.length}</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* Color Legend Banner */}
+      <div className="notif-legend-bar">
+        <div className="notif-legend-items">
+          <span className="notif-legend-item notif-legend-upcoming">
+            <span className="notif-legend-dot green" /> Upcoming Drives (Active &amp; Open)
+          </span>
+          <span className="notif-legend-item notif-legend-expired">
+            <span className="notif-legend-dot red" /> Expired Drives &amp; Past Deadlines
+          </span>
+        </div>
+
+        <div className="notif-search-box">
+          <Search size={14} />
           <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search notifications..."
-            className="w-full rounded-lg border border-gray-200 px-4 py-2 text-sm outline-none focus:border-blue-500 md:max-w-xs"
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search company, role, or alert..."
+            aria-label="Search notifications"
           />
         </div>
+      </div>
 
-        {/* Notification List */}
-        {loading ? (
-          <div className="flex min-h-[250px] items-center justify-center">
-            <Loader2
-              size={32}
-              className="animate-spin text-blue-600"
-            />
-          </div>
-        ) : filteredNotifications.length === 0 ? (
-          <div className="px-5 py-16 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100">
-              <Inbox size={30} className="text-gray-400" />
+      {/* Control Toolbar */}
+      <div className="notif-toolbar">
+        {/* Read / Unread Tabs */}
+        <div className="notif-tabs">
+          <button
+            type="button"
+            className={`notif-tab ${filter === "all" ? "active" : ""}`}
+            onClick={() => setFilter("all")}
+          >
+            All <span className="notif-tab-count">{notifications.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`notif-tab ${filter === "unread" ? "active" : ""}`}
+            onClick={() => setFilter("unread")}
+          >
+            Unread{" "}
+            <span className="notif-tab-count notif-tab-count-unread">
+              {unreadCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`notif-tab ${filter === "read" ? "active" : ""}`}
+            onClick={() => setFilter("read")}
+          >
+            Read <span className="notif-tab-count">{readCount}</span>
+          </button>
+        </div>
+
+        {/* Type Filter */}
+        <div className="notif-type-filters">
+          <Filter size={14} className="notif-filter-icon" />
+          <button
+            type="button"
+            className={`notif-type-btn ${typeFilter === "all" ? "active" : ""}`}
+            onClick={() => setTypeFilter("all")}
+          >
+            All Types
+          </button>
+          <button
+            type="button"
+            className={`notif-type-btn notif-type-upcoming ${typeFilter === "upcoming" ? "active" : ""}`}
+            onClick={() => setTypeFilter("upcoming")}
+          >
+            <span className="notif-type-dot green" /> Upcoming Drives
+          </button>
+          <button
+            type="button"
+            className={`notif-type-btn notif-type-expired ${typeFilter === "expired" ? "active" : ""}`}
+            onClick={() => setTypeFilter("expired")}
+          >
+            <span className="notif-type-dot red" /> Expired
+          </button>
+          <button
+            type="button"
+            className={`notif-type-btn ${typeFilter === "info" ? "active" : ""}`}
+            onClick={() => setTypeFilter("info")}
+          >
+            Info
+          </button>
+          <button
+            type="button"
+            className={`notif-type-btn ${typeFilter === "success" ? "active" : ""}`}
+            onClick={() => setTypeFilter("success")}
+          >
+            Success
+          </button>
+          <button
+            type="button"
+            className={`notif-type-btn ${typeFilter === "warning" ? "active" : ""}`}
+            onClick={() => setTypeFilter("warning")}
+          >
+            Alerts
+          </button>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="notif-toolbar-actions">
+          {hasToken && (
+            <button
+              type="button"
+              className="notif-btn notif-btn-outline"
+              onClick={handleRefreshSync}
+              disabled={syncing}
+              title="Sync live placement drives"
+            >
+              <RefreshCw size={14} className={syncing ? "notif-spin" : ""} />
+              {syncing ? "Syncing..." : "Sync Drives"}
+            </button>
+          )}
+
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              className="notif-btn notif-btn-outline"
+              onClick={markAllRead}
+              title="Mark all notifications as read"
+            >
+              <CheckCircle2 size={15} /> Mark all read
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="notif-btn notif-btn-primary"
+            onClick={addTestNotification}
+            title="Create a sample notification to test"
+          >
+            <PlusCircle size={15} /> Test Alert
+          </button>
+
+          {notifications.length > 0 && (
+            <button
+              type="button"
+              className="notif-btn notif-btn-danger"
+              onClick={clearAll}
+              title="Clear all notifications"
+            >
+              <Trash2 size={15} /> Clear all
+            </button>
+          )}
+
+          {notifications.length === 0 && (
+            <button
+              type="button"
+              className="notif-btn notif-btn-outline"
+              onClick={resetToSeed}
+              title="Reset sample notifications"
+            >
+              <RotateCcw size={15} /> Restore Samples
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Notifications List */}
+      <div className="notif-page-list">
+        {filtered.length === 0 ? (
+          <div className="notif-page-empty">
+            <div className="notif-empty-icon-wrap">
+              <Bell size={42} />
             </div>
-
-            <h3 className="font-semibold text-gray-800">
-              {search
-                ? "No matching notifications"
-                : activeFilter === "Unread"
-                ? "You're all caught up!"
-                : "No notifications yet"}
-            </h3>
-
-            <p className="mt-2 text-sm text-gray-500">
-              {search
-                ? "Try searching with different keywords."
-                : "New career updates and reminders will appear here."}
+            <h3>No notifications here</h3>
+            <p>
+              {searchQuery.trim()
+                ? `No notifications matched "${searchQuery.trim()}".`
+                : filter === "unread"
+                  ? "You have caught up with all your notifications!"
+                  : filter === "read"
+                    ? "No read notifications in this view."
+                    : "Your notifications inbox is completely clear."}
             </p>
+            <div className="notif-empty-actions">
+              <button
+                type="button"
+                className="notif-btn notif-btn-primary"
+                onClick={addTestNotification}
+              >
+                <Sparkles size={15} /> Add Test Alert
+              </button>
+              {(typeFilter !== "all" || filter !== "all" || searchQuery) && (
+                <button
+                  type="button"
+                  className="notif-btn notif-btn-outline"
+                  onClick={() => {
+                    setFilter("all");
+                    setTypeFilter("all");
+                    setSearchQuery("");
+                  }}
+                >
+                  Reset Filters
+                </button>
+              )}
+              {notifications.length === 0 && (
+                <button
+                  type="button"
+                  className="notif-btn notif-btn-outline"
+                  onClick={resetToSeed}
+                >
+                  <RotateCcw size={15} /> Restore Sample Alerts
+                </button>
+              )}
+            </div>
           </div>
         ) : (
-          <div className="divide-y divide-gray-100">
-            {filteredNotifications.map((notification) => {
-              const id = getNotificationId(notification);
-              const Icon = getNotificationIcon(notification.type);
+          filtered.map((n) => {
+            const tone = getNotificationTone(n);
+            return (
+              <div
+                key={n.id}
+                className={`notif-card notif-card-tone-${tone} ${n.read ? "notif-card-read" : "notif-card-unread"}`}
+              >
+                <div className={`notif-card-type-icon notif-card-icon-${tone}`}>
+                  {typeIcon(n.type, 20)}
+                </div>
 
-              return (
-                <div
-                  key={id}
-                  className={`flex items-start gap-3 p-4 transition hover:bg-gray-50 md:gap-4 md:p-5 ${
-                    !notification.isRead ? "bg-blue-50/40" : "bg-white"
-                  }`}
-                >
-                  <div
-                    className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${getNotificationColor(
-                      notification.type
-                    )}`}
-                  >
-                    <Icon size={21} />
+                <div className="notif-card-main">
+                  <div className="notif-card-title-row">
+                    <div className="notif-card-title-wrap">
+                      <h3>{n.title}</h3>
+                      {n.statusLabel && (
+                        <span className={`notif-card-status-badge notif-badge-${tone}`}>
+                          {n.statusLabel}
+                        </span>
+                      )}
+                      {!n.read && <span className={`notif-unread-dot notif-dot-${tone}`} />}
+                    </div>
+                    <span
+                      className="notif-card-time"
+                      title={new Date(n.time).toLocaleString()}
+                    >
+                      {timeAgo(n.time)}
+                    </span>
                   </div>
 
-                  <button
-                    onClick={() => handleNotificationClick(notification)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-semibold text-gray-900">
-                        {notification.title || "Notification"}
-                      </h3>
+                  <p className="notif-card-msg">{n.message}</p>
 
-                      {!notification.isRead && (
-                        <span className="h-2 w-2 rounded-full bg-blue-600" />
+                  {n.meta && (
+                    <div className="notif-card-meta-chips">
+                      {n.meta.company && (
+                        <span className="notif-meta-chip">
+                          <Building2 size={12} /> {n.meta.company}
+                        </span>
                       )}
-                    </div>
-
-                    <p className="mt-1 text-sm leading-6 text-gray-600">
-                      {notification.message || "You have a new update."}
-                    </p>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-gray-400">
-                      <span>{formatDate(notification.createdAt)}</span>
-
-                      {notification.link && (
-                        <span className="flex items-center gap-1 text-blue-600">
-                          View details
-                          <ExternalLink size={12} />
+                      {n.meta.location && (
+                        <span className="notif-meta-chip">
+                          <MapPin size={12} /> {n.meta.location}
+                        </span>
+                      )}
+                      {n.meta.ctc && (
+                        <span className="notif-meta-chip">{n.meta.ctc}</span>
+                      )}
+                      {n.meta.dateLabel && (
+                        <span className={`notif-meta-chip notif-meta-chip-${tone}`}>
+                          <Clock size={12} /> {n.meta.dateLabel}
+                        </span>
+                      )}
+                      {n.meta.deadlineLabel && (
+                        <span className={`notif-meta-chip notif-meta-chip-${tone}`}>
+                          {n.meta.deadlineLabel}
                         </span>
                       )}
                     </div>
-                  </button>
+                  )}
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    {!notification.isRead && (
+                  <div className="notif-card-footer">
+                    {n.link && (
                       <button
-                        onClick={() => markAsRead(notification)}
-                        disabled={actionLoading === String(id)}
-                        title="Mark as read"
-                        className="rounded-lg p-2 text-gray-400 hover:bg-green-50 hover:text-green-600 disabled:opacity-50"
+                        type="button"
+                        className={`notif-card-cta notif-cta-${tone}`}
+                        onClick={() => handleActionClick(n)}
                       >
-                        <Check size={18} />
+                        {n.actionText || "View details"}
+                        <ArrowRight size={14} />
                       </button>
                     )}
 
-                    <button
-                      onClick={() => deleteNotification(id)}
-                      disabled={actionLoading === String(id)}
-                      title="Delete notification"
-                      className="rounded-lg p-2 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                    >
-                      <Trash2 size={17} />
-                    </button>
+                    <div className="notif-card-actions">
+                      <button
+                        type="button"
+                        className="notif-card-secondary-btn"
+                        onClick={() => toggleRead(n.id)}
+                        title={n.read ? "Mark as unread" : "Mark as read"}
+                      >
+                        {n.read ? "Mark unread" : "Mark read"}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="notif-card-delete-btn"
+                        onClick={() => removeOne(n.id)}
+                        title="Delete notification"
+                        aria-label="Delete notification"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })
         )}
       </div>
     </div>
   );
 }
-
-function StatCard({ icon, label, value, color }) {
-  const colorClasses = {
-    blue: "bg-blue-50 text-blue-600",
-    orange: "bg-orange-50 text-orange-600",
-    green: "bg-green-50 text-green-600",
-  };
-
-  return (
-    <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-      <div className="mb-3 flex items-center gap-3">
-        <div
-          className={`rounded-lg p-2 ${colorClasses[color] || colorClasses.blue}`}
-        >
-          {icon}
-        </div>
-
-        <span className="text-sm text-gray-500">{label}</span>
-      </div>
-
-      <p className="text-2xl font-bold text-gray-900">{value}</p>
-    </div>
-  );
-}
-
-export default Notifications;

@@ -730,7 +730,6 @@ function Dashboard() {
                                 <div className="tool-icon blue">
                                     <MessageSquare size={25} />
                                 </div>
-
                                 <h3>Mock Interview</h3>
                                 <p>
                                     Practice career-specific questions and get

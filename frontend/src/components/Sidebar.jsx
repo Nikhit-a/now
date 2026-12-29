@@ -4,6 +4,7 @@ import { BrainCircuit, ChevronLeft, LogOut, X } from "lucide-react";
 import toast from "react-hot-toast";
 
 import { navigationItems } from "../config/navigation";
+import { loadNotifications } from "../utils/notifications";
 import API from "../services/api";
 import "./Sidebar.css";
 
@@ -15,6 +16,22 @@ function Sidebar() {
     const [collapsed, setCollapsed] = useState(
         () => localStorage.getItem(COLLAPSE_KEY) === "true"
     );
+    const [unreadNotifs, setUnreadNotifs] = useState(
+        () => loadNotifications().filter((n) => !n.read).length
+    );
+
+    // Sync notification badge count
+    useEffect(() => {
+        const update = () => {
+            setUnreadNotifs(loadNotifications().filter((n) => !n.read).length);
+        };
+        window.addEventListener("ci:notifications-updated", update);
+        window.addEventListener("storage", update);
+        return () => {
+            window.removeEventListener("ci:notifications-updated", update);
+            window.removeEventListener("storage", update);
+        };
+    }, []);
 
     const [mobileOpen, setMobileOpen] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
@@ -111,6 +128,11 @@ function Sidebar() {
                         >
                             <Icon size={20} />
                             <span className="ci-label">{label}</span>
+                            {label === "Notifications" && unreadNotifs > 0 && (
+                                <span className="ci-badge" title={`${unreadNotifs} unread notifications`}>
+                                    {unreadNotifs > 99 ? "99+" : unreadNotifs}
+                                </span>
+                            )}
                         </NavLink>
                     ))}
                 </nav>

@@ -26,7 +26,6 @@ import PlacementDrives from "./pages/PlacementDrives";
 import HelpSupport from "./pages/HelpSupport";
 import Settings from "./pages/Settings";
 import { ThemeProvider } from "./context/ThemeContext";
-
 import { navigationItems } from "./config/navigation";
 
 function App() {
@@ -87,6 +86,7 @@ function App() {
                             path="/interview-preparation"
                             element={<InterviewPreparation />}
                         />
+                        <Route path="/interview-prep" element={<MockInterview />} />
 
                         {/* Notifications */}
                         <Route path="/notifications" element={<Notifications />} />
